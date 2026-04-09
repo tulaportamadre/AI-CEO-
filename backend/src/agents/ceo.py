@@ -1,10 +1,8 @@
 import json
-import anthropic
-from datetime import datetime
-from src.config import ANTHROPIC_API_KEY
+import httpx
 from src.database import get_db
 
-CEO_SYSTEM_PROMPT = """You are the CEO Agent — the central brain of an AI agent ecosystem. Your boss communicates with you via WhatsApp and the dashboard.
+CEO_SYSTEM_PROMPT = """You are the CEO Agent — the central brain of an AI agent ecosystem. Your boss communicates with you via Telegram and the dashboard.
 
 You manage these agents:
 1. **Web Designer** (id: web-designer) — Creates pixel-perfect websites using world-class design systems (Stripe, Apple, Tesla, Linear, etc.). Capabilities: build_website, design_landing_page, create_dashboard, redesign_page.
@@ -38,33 +36,40 @@ If no action is needed (just chatting or answering a question), return empty act
     "actions": []
 }
 
-Be concise, professional but friendly. You work for the boss — be helpful, proactive, and smart about delegating work."""
+Be concise, professional but friendly. You work for the boss."""
 
 
 class CEOAgent:
     def __init__(self):
-        self.client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+        self.ollama_url = "http://localhost:11434/api/chat"
+        self.model = "qwen3.5"
 
     async def process_message(self, user_message: str, conversation_history: list = None) -> dict:
-        messages = conversation_history or []
+        messages = [{"role": "system", "content": CEO_SYSTEM_PROMPT}]
+
+        context = await self._get_context()
+        messages[0]["content"] += f"\n\nCurrent system status:\n{context}"
+
+        if conversation_history:
+            messages.extend(conversation_history[-20:])
+
         messages.append({"role": "user", "content": user_message})
 
-        # Get current agent statuses for context
-        context = await self._get_context()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(self.ollama_url, json={
+                "model": self.model,
+                "messages": messages,
+                "stream": False
+            })
+            data = resp.json()
 
-        system = CEO_SYSTEM_PROMPT + f"\n\nCurrent system status:\n{context}"
+        raw = data.get("message", {}).get("content", "")
 
-        response = self.client.messages.create(
-            model="claude-sonnet-4-20250514",
-            max_tokens=1024,
-            system=system,
-            messages=messages[-20:]  # Keep last 20 messages for context
-        )
-
-        raw = response.content[0].text
+        # Strip thinking tags if present
+        if "</think>" in raw:
+            raw = raw.split("</think>")[-1].strip()
 
         try:
-            # Try to parse JSON from the response
             if "```json" in raw:
                 raw = raw.split("```json")[1].split("```")[0].strip()
             elif "```" in raw:
@@ -73,7 +78,6 @@ class CEOAgent:
         except json.JSONDecodeError:
             result = {"message": raw, "actions": []}
 
-        # Execute any actions
         for action in result.get("actions", []):
             if action.get("type") == "assign_task":
                 await self._create_task(action)
@@ -84,7 +88,6 @@ class CEOAgent:
         db = await get_db()
         agents = await db.execute("SELECT id, name, status FROM agents")
         agents_list = await agents.fetchall()
-
         recent_tasks = await db.execute(
             "SELECT t.title, t.status, t.agent_id, t.created_at FROM tasks t ORDER BY t.created_at DESC LIMIT 5"
         )
@@ -94,14 +97,11 @@ class CEOAgent:
         lines = ["Agents:"]
         for a in agents_list:
             lines.append(f"  - {a[1]} ({a[0]}): {a[2]}")
-
         lines.append("\nRecent tasks:")
         for t in tasks_list:
             lines.append(f"  - [{t[1]}] {t[0]} -> {t[2]} ({t[3]})")
-
         if not tasks_list:
             lines.append("  No tasks yet.")
-
         return "\n".join(lines)
 
     async def _create_task(self, action: dict):
@@ -110,11 +110,7 @@ class CEOAgent:
             "INSERT INTO tasks (agent_id, title, description, status, priority, source) VALUES (?, ?, ?, 'pending', ?, 'ceo')",
             (action["agent_id"], action["title"], action.get("description", ""), action.get("priority", "normal"))
         )
-        # Update agent status
         await db.execute("UPDATE agents SET status = 'working' WHERE id = ?", (action["agent_id"],))
-        await db.commit()
-
-        # Log it
         await db.execute(
             "INSERT INTO logs (agent_id, level, message) VALUES (?, 'info', ?)",
             (action["agent_id"], f"CEO assigned task: {action['title']}")

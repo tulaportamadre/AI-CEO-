@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from src.database import init_db, seed_agents
-from src.routers import whatsapp, agents, tasks, chat, logs
+from src.routers import telegram, agents, tasks, chat, logs
 
 
 @asynccontextmanager
@@ -21,7 +21,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(whatsapp.router, prefix="/whatsapp", tags=["whatsapp"])
+app.include_router(telegram.router, prefix="/telegram", tags=["telegram"])
 app.include_router(agents.router, prefix="/agents", tags=["agents"])
 app.include_router(tasks.router, prefix="/tasks", tags=["tasks"])
 app.include_router(chat.router, prefix="/chat", tags=["chat"])
