@@ -86,21 +86,57 @@ export default function Dashboard() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [llmProvider, setLlmProvider] = useState<"ollama" | "claude">("ollama");
+  const [claudeModel, setClaudeModel] = useState("claude-sonnet-4-6");
+  const [togglingLlm, setTogglingLlm] = useState(false);
+
+  const CLAUDE_MODELS = [
+    { id: "claude-haiku-4-5-20251001", label: "Haiku 4.5 — fastest, cheapest" },
+    { id: "claude-sonnet-4-6",         label: "Sonnet 4.6 — balanced (default)" },
+    { id: "claude-opus-4-6",           label: "Opus 4.6 — smartest, most tokens" },
+  ];
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const fetchData = async () => {
     try {
-      const [agentsRes, tasksRes, messagesRes] = await Promise.all([
+      const [agentsRes, tasksRes, messagesRes, settingsRes] = await Promise.all([
         fetch(`${API}/agents`),
         fetch(`${API}/tasks`),
         fetch(`${API}/chat/history`),
+        fetch(`${API}/settings`),
       ]);
       setAgents(await agentsRes.json());
       setTasks(await tasksRes.json());
       setMessages(await messagesRes.json());
+      const s = await settingsRes.json();
+      setLlmProvider(s.llm_provider);
+      setClaudeModel(s.claude_model);
     } catch {
       // API not running yet
     }
+  };
+
+  const toggleLlm = async () => {
+    setTogglingLlm(true);
+    const next = llmProvider === "ollama" ? "claude" : "ollama";
+    try {
+      await fetch(`${API}/settings`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ llm_provider: next }),
+      });
+      setLlmProvider(next);
+    } catch {}
+    setTogglingLlm(false);
+  };
+
+  const changeModel = async (model: string) => {
+    setClaudeModel(model);
+    await fetch(`${API}/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ claude_model: model }),
+    }).catch(() => {});
   };
 
   useEffect(() => {
@@ -163,6 +199,26 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={toggleLlm}
+            disabled={togglingLlm}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#111118] border border-[#1e1e2a] text-xs hover:border-[#6366f1]/50 transition-colors disabled:opacity-50"
+            title="Click to switch LLM"
+          >
+            <Cpu className="w-3.5 h-3.5 text-[#6366f1]" />
+            {llmProvider === "claude" ? "Claude" : "Ollama"}
+          </button>
+          {llmProvider === "claude" && (
+            <select
+              value={claudeModel}
+              onChange={(e) => changeModel(e.target.value)}
+              className="px-2 py-1.5 rounded-lg bg-[#111118] border border-[#1e1e2a] text-xs text-[#e4e4e7] hover:border-[#6366f1]/50 transition-colors focus:outline-none focus:border-[#6366f1]/50 cursor-pointer"
+            >
+              {CLAUDE_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>{m.label}</option>
+              ))}
+            </select>
+          )}
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#111118] border border-[#1e1e2a] text-xs">
             <div className="w-1.5 h-1.5 rounded-full bg-[#22c55e] animate-pulse-dot" />
             System Online

@@ -64,19 +64,48 @@ async def init_db():
 
 
 async def seed_agents():
+    """
+    Add YOUR agents here. Each entry is a tuple:
+    (id, name, description, status, agent_type, api_url, capabilities_list)
+
+    - id: unique slug, e.g. "my-agent"
+    - agent_type: "builder" | "scraper" | "analyst" | "general" | whatever you want
+    - api_url: if the agent has its own server, put the URL; otherwise None
+    - capabilities: list of strings describing what it can do (used by the CEO to assign tasks)
+
+    These are inserted with INSERT OR IGNORE, so editing an existing agent here won't
+    overwrite data already in the DB — delete agent_hub.db once to force a full reseed.
+    """
+    MY_AGENTS = [
+        (
+            "web-developer",
+            "Web Developer",
+            "Builds pixel-perfect websites and landing pages inspired by world-class design systems (Apple, Stripe, Tesla, Linear, etc.)",
+            "idle", "builder", None,
+            json.dumps(["build_website", "design_landing_page", "create_dashboard", "redesign_page", "create_portfolio", "build_ecommerce"])
+        ),
+        (
+            "ai-google-maps-scraper",
+            "AI Google Maps Scraper",
+            "Scrapes businesses from Google Maps, enriches leads, sends outreach via email/WhatsApp, and builds web presence for clients",
+            "idle", "scraper", "http://localhost:8000",
+            json.dumps(["scrape_google_maps", "search_businesses", "enrich_leads", "analyze_business", "send_email_outreach", "send_whatsapp_outreach", "generate_report", "auto_scrape", "web_builder"])
+        ),
+        # ── ADD YOUR AGENTS BELOW ──────────────────────────────────────────────
+        # (
+        #     "my-agent-id",
+        #     "My Agent Name",
+        #     "What this agent does",
+        #     "idle", "general", None,
+        #     json.dumps(["capability_1", "capability_2"])
+        # ),
+        # ──────────────────────────────────────────────────────────────────────
+    ]
+
     db = await get_db()
-    existing = await db.execute("SELECT COUNT(*) FROM agents")
-    count = (await existing.fetchone())[0]
-    if count == 0:
-        agents = [
-            ("web-designer", "Web Designer", "Creates pixel-perfect websites inspired by world-class design systems", "idle", "builder", None,
-             json.dumps(["build_website", "design_landing_page", "create_dashboard", "redesign_page"])),
-            ("business-scraper", "Business Scraper", "Scrapes business data from Google, LinkedIn, Facebook and enriches leads", "idle", "scraper", "http://localhost:8000",
-             json.dumps(["scrape_google", "scrape_linkedin", "scrape_facebook", "enrich_leads", "analyze_business", "generate_report"])),
-        ]
-        await db.executemany(
-            "INSERT INTO agents (id, name, description, status, agent_type, api_url, capabilities) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            agents
-        )
-        await db.commit()
+    await db.executemany(
+        "INSERT OR IGNORE INTO agents (id, name, description, status, agent_type, api_url, capabilities) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        MY_AGENTS
+    )
+    await db.commit()
     await db.close()

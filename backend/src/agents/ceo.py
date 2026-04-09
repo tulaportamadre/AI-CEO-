@@ -1,12 +1,14 @@
 import json
 import httpx
+import anthropic
 from src.database import get_db
+from src.config import ANTHROPIC_API_KEY
 
 CEO_SYSTEM_PROMPT = """You are the CEO Agent — the central brain of an AI agent ecosystem. Your boss communicates with you via Telegram and the dashboard.
 
 You manage these agents:
-1. **Web Designer** (id: web-designer) — Creates pixel-perfect websites using world-class design systems (Stripe, Apple, Tesla, Linear, etc.). Capabilities: build_website, design_landing_page, create_dashboard, redesign_page.
-2. **Business Scraper** (id: business-scraper) — Scrapes business data from Google, LinkedIn, Facebook. Enriches leads with analysis. Capabilities: scrape_google, scrape_linkedin, scrape_facebook, enrich_leads, analyze_business, generate_report.
+1. **Web Developer** (id: web-developer) — Builds pixel-perfect websites and landing pages inspired by world-class design systems (Apple, Stripe, Tesla, Linear, etc.). Use for: build_website, design_landing_page, create_dashboard, redesign_page, create_portfolio, build_ecommerce.
+2. **AI Google Maps Scraper** (id: ai-google-maps-scraper) — Scrapes businesses from Google Maps, enriches leads, sends outreach via email/WhatsApp, and builds web presence. Use for: scrape_google_maps, search_businesses, enrich_leads, analyze_business, send_email_outreach, send_whatsapp_outreach, generate_report, auto_scrape.
 
 Your job:
 - Understand what the boss wants
@@ -22,7 +24,7 @@ ALWAYS respond with valid JSON in this format:
     "actions": [
         {
             "type": "assign_task",
-            "agent_id": "web-designer or business-scraper",
+            "agent_id": "the-agent-id",
             "title": "Short task title",
             "description": "Detailed task description for the agent",
             "priority": "low | normal | high | urgent"
@@ -42,28 +44,22 @@ Be concise, professional but friendly. You work for the boss."""
 class CEOAgent:
     def __init__(self):
         self.ollama_url = "http://localhost:11434/api/chat"
-        self.model = "qwen3.5"
+        self.ollama_model = "qwen3.5"
 
     async def process_message(self, user_message: str, conversation_history: list = None) -> dict:
-        messages = [{"role": "system", "content": CEO_SYSTEM_PROMPT}]
-
         context = await self._get_context()
-        messages[0]["content"] += f"\n\nCurrent system status:\n{context}"
+        system = CEO_SYSTEM_PROMPT + f"\n\nCurrent system status:\n{context}"
 
+        messages = []
         if conversation_history:
             messages.extend(conversation_history[-20:])
-
         messages.append({"role": "user", "content": user_message})
 
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(self.ollama_url, json={
-                "model": self.model,
-                "messages": messages,
-                "stream": False
-            })
-            data = resp.json()
-
-        raw = data.get("message", {}).get("content", "")
+        from src.routers.settings import get_current_provider
+        if get_current_provider() == "claude":
+            raw = await self._call_claude(system, messages)
+        else:
+            raw = await self._call_ollama(system, messages)
 
         # Strip thinking tags if present
         if "</think>" in raw:
@@ -83,6 +79,28 @@ class CEOAgent:
                 await self._create_task(action)
 
         return result
+
+    async def _call_claude(self, system: str, messages: list) -> str:
+        from src.routers.settings import _settings
+        client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
+        response = await client.messages.create(
+            model=_settings["claude_model"],
+            max_tokens=1024,
+            system=system,
+            messages=messages
+        )
+        return response.content[0].text
+
+    async def _call_ollama(self, system: str, messages: list) -> str:
+        full_messages = [{"role": "system", "content": system}] + messages
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(self.ollama_url, json={
+                "model": self.ollama_model,
+                "messages": full_messages,
+                "stream": False
+            })
+            data = resp.json()
+        return data.get("message", {}).get("content", "")
 
     async def _get_context(self) -> str:
         db = await get_db()
